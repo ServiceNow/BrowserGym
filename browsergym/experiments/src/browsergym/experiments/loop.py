@@ -560,6 +560,8 @@ class ExpArgs:
     def _unset_logger(self):
         root_logger = logging.getLogger()
         root_logger.removeHandler(self.logging_file_handler)
+        # release the experiment.log file
+        self.logging_file_handler.close()
 
     def save_summary_info(
         self,
