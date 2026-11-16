@@ -180,52 +180,53 @@ class WebArenaInstance:
         # open a new page (tab) to perform the login
         page = page.context.new_page()
 
-        match site:
-            case "reddit":
-                username = self.credentials[site]["username"]
-                password = self.credentials[site]["password"]
+        try:
+            match site:
+                case "reddit":
+                    username = self.credentials[site]["username"]
+                    password = self.credentials[site]["password"]
 
-                page.goto(f"{url}")
-                page.get_by_role("link", name="Log in").click()
-                page.get_by_label("Username").fill(username)
-                page.get_by_label("Password").fill(password)
-                page.get_by_role("button", name="Log in").click()
+                    page.goto(f"{url}")
+                    page.get_by_role("link", name="Log in").click()
+                    page.get_by_label("Username").fill(username)
+                    page.get_by_label("Password").fill(password)
+                    page.get_by_role("button", name="Log in").click()
 
-            case "gitlab":
-                username = self.credentials[site]["username"]
-                password = self.credentials[site]["password"]
+                case "gitlab":
+                    username = self.credentials[site]["username"]
+                    password = self.credentials[site]["password"]
 
-                page.goto(f"{url}/users/sign_in")
-                page.get_by_label("Username or email").fill(username)
-                page.get_by_label("Password").fill(password)
-                page.get_by_role("button", name="Sign in").click()
+                    page.goto(f"{url}/users/sign_in")
+                    page.get_by_label("Username or email").fill(username)
+                    page.get_by_label("Password").fill(password)
+                    page.get_by_role("button", name="Sign in").click()
 
-            case "shopping":
-                username = self.credentials[site]["username"]
-                password = self.credentials[site]["password"]
+                case "shopping":
+                    username = self.credentials[site]["username"]
+                    password = self.credentials[site]["password"]
 
-                page.goto(f"{url}/customer/account/login/")
-                page.get_by_label("Email", exact=True).fill(username)
-                page.get_by_label("Password", exact=True).fill(password)
-                page.get_by_role("button", name="Sign In").click()
+                    page.goto(f"{url}/customer/account/login/")
+                    page.get_by_label("Email", exact=True).fill(username)
+                    page.get_by_label("Password", exact=True).fill(password)
+                    page.get_by_role("button", name="Sign In").click()
 
-            case "shopping_admin":
-                username = self.credentials[site]["username"]
-                password = self.credentials[site]["password"]
+                case "shopping_admin":
+                    username = self.credentials[site]["username"]
+                    password = self.credentials[site]["password"]
 
-                page.goto(url)
-                page.get_by_label("Username").fill(username)
-                page.get_by_label("Password").fill(password)
-                page.get_by_role("button", name="Sign in").click()
+                    page.goto(url)
+                    page.get_by_label("Username").fill(username)
+                    page.get_by_label("Password").fill(password)
+                    page.get_by_role("button", name="Sign in").click()
 
-            case "wikipedia":
-                page.goto(url)
+                case "wikipedia":
+                    page.goto(url)
 
-            case "map":
-                page.goto(url)
+                case "map":
+                    page.goto(url)
 
-            case _:
-                raise ValueError
-
-        # release login page
-        page.close()
+                case _:
+                    raise ValueError
+        finally:
+            # release login page, even if the login failed (callers may retry)
+            page.close()
