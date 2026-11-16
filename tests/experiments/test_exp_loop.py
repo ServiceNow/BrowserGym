@@ -70,3 +70,19 @@ def test_run_exp():
             logging.warning(
                 f"miniwob.click-test is taking {t:.2f}s (> 3s) to solve with an oracle."
             )
+
+
+def test_run_exp_releases_log_file():
+    exp_args = ExpArgs(
+        agent_args=MiniwobTestAgentArgs(),
+        env_args=EnvArgs(task_name="miniwob.click-test", task_seed=42),
+    )
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        exp_args.prepare(tmp_dir)
+        exp_args.run()
+
+        # the experiment.log handler is detached and its file closed after the run
+        file_handler = exp_args.logging_file_handler
+        assert file_handler not in logging.getLogger().handlers
+        assert file_handler.stream is None
