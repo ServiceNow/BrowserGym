@@ -219,6 +219,9 @@ class BrowserEnv(gym.Env, ABC):
         if self.browser:
             self.browser.close()
             self.browser = None
+        # forget pages from the closed context
+        self.page = None
+        self.page_history = {}
 
     def reset(self, seed=None, *args, **kwargs):
         super().reset(seed=seed, *args, **kwargs)
@@ -229,6 +232,9 @@ class BrowserEnv(gym.Env, ABC):
             self.context.close()
             self.chat.close()
             self.browser.close()
+
+        # pages from a previous episode belong to a closed context, drop them
+        self.page_history = {}
 
         # create a new task
         self.task = self.task_entrypoint(seed=seed, **self.task_kwargs)
