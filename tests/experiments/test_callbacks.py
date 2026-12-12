@@ -617,3 +617,34 @@ class TestLoopIntegration:
             len(exp.callbacks) == 1
         ), "callbacks must be restored to original list after prepare()"
         assert exp.callbacks[0] is jsonl_cb
+
+
+@pytest.mark.parametrize("with_callback", [False, True])
+def test_loop_supports_agent_info_dataclass(tmp_path, with_callback):
+    from browsergym.experiments.agent import AgentInfo
+
+    info = AgentInfo(think="Open the link", stats={"cost": 1})
+    agent = _build_mock_agent()
+    agent.get_action.return_value = ("click('1')", info)
+    received = []
+
+    class Recorder(AbstractCallback):
+        def on_action_selected(self, step, action, agent_info):
+            received.append((step, action, agent_info))
+            agent_info["think"] = "changed by callback"
+
+    with (
+        patch(__name__ + "._build_mock_agent", return_value=agent),
+        patch("browsergym.experiments.loop.count_tokens", return_value=0),
+    ):
+        exp = _run_exp([Recorder()] if with_callback else [], tmp_path / "exp")
+
+    assert exp.err_msg is None
+    assert info.think == "Open the link"
+    assert info.stats == {"cost": 1}
+    if with_callback:
+        assert len(received) == 1
+        step, action, snapshot = received[0]
+        assert (step, action) == (0, "click('1')")
+        assert isinstance(snapshot, dict)
+        assert snapshot["think"] == "changed by callback"

@@ -27,7 +27,7 @@ from tqdm import tqdm
 from browsergym.core.action.parsers import highlevel_action_parser
 from browsergym.core.chat import Chat
 
-from .agent import Agent
+from .agent import Agent, AgentInfo
 from .callbacks import AbstractCallback, CallbackList
 from .utils import count_messages_token, count_tokens
 
@@ -204,9 +204,14 @@ class StepInfo:
 
     def from_action(self, agent: Agent):
         self.profiling.agent_start = time.time()
-        self.action, self.agent_info = agent.get_action(self.obs.copy())
+        self.action, agent_info = agent.get_action(self.obs.copy())
         self.profiling.agent_stop = time.time()
 
+        # Stats extraction and callbacks expect a mutable dictionary. Keep the
+        # agent's own dataclass intact, including its original stats.
+        self.agent_info = (
+            vars(agent_info).copy() if isinstance(agent_info, AgentInfo) else agent_info
+        )
         self.make_stats()
 
         return self.action
