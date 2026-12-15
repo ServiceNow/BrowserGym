@@ -49,6 +49,21 @@ a = 0
 b = 3
 """,
     ),
+    (
+        """\
+Here is the action I will take:
+```python
+a = 0
+```
+""",
+        """\
+a = 0
+""",
+    ),
+    (
+        "```python\r\na = 0\r\n```\r\n",
+        "a = 0\r\n",
+    ),
 ]
 
 
