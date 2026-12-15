@@ -20,12 +20,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         run: uv pip install black[jupyter]==24.2.0 blacken-docs
@@ -42,12 +42,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Checkout AgentLab
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           repository: "ServiceNow/AgentLab"
           ref: "main"
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install AgentLab
         working-directory: ./agentlab
@@ -68,7 +68,7 @@ jobs:
         run: uv pip list
 
       - name: Fetch MiniWob
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           repository: "Farama-Foundation/miniwob-plusplus"
           ref: "7fd85d71a4b60325c6585396ec4f48377d049838"
@@ -76,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - name: Serve MiniWob
-        uses: Eun/http-server-action@v1
+        uses: Eun/http-server-action@v1.0.13
         with:
           directory: "${{ github.workspace }}/miniwob-plusplus/miniwob/html"
           port: 8080
@@ -98,12 +98,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -127,12 +127,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -145,7 +145,7 @@ jobs:
         run: uv run playwright install chromium --with-deps
 
       - name: Fetch MiniWob
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           repository: "Farama-Foundation/miniwob-plusplus"
           ref: "7fd85d71a4b60325c6585396ec4f48377d049838"
@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
 
       - name: Serve MiniWob
-        uses: Eun/http-server-action@v1
+        uses: Eun/http-server-action@v1.0.13
         with:
           directory: "${{ github.workspace }}/miniwob-plusplus/miniwob/html"
           port: 8080
@@ -172,12 +172,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -190,7 +190,7 @@ jobs:
         run: uv run playwright install chromium --with-deps
 
       - name: Fetch MiniWob
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           repository: "Farama-Foundation/miniwob-plusplus"
           ref: "7fd85d71a4b60325c6585396ec4f48377d049838"
@@ -198,7 +198,7 @@ jobs:
           persist-credentials: false
 
       - name: Serve MiniWob
-        uses: Eun/http-server-action@v1
+        uses: Eun/http-server-action@v1.0.13
         with:
           directory: "${{ github.workspace }}/miniwob-plusplus/miniwob/html"
           port: 8080
@@ -219,12 +219,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -259,12 +259,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -298,12 +298,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -338,12 +338,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
@@ -377,12 +377,12 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup Python and uv
-        uses: ./.github/actions/setup-python-uv
+        uses: $/.github/actions/setup-python-uv
 
       - name: Install dependencies
         working-directory: ./dev
