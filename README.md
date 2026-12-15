@@ -93,6 +93,13 @@ cd BrowserGym
 make install
 ```
 
+The actions used by the CI workflows are recorded in `.github/workflows/actions.lock`, GitHub's [workflow dependency lockfile](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles).
+After changing a `uses:` line under `.github/workflows/` or `.github/actions/`, refresh it with the [actions-lock extension](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies) of the GitHub CLI and commit it with the change:
+```sh
+gh extension install github/gh-actions-lock  # once
+gh actions-lock
+```
+
 Contributions are welcome! 😊
 
 ## 🏋 Usage
