@@ -366,7 +366,7 @@ def mouse_click(x: float, y: float, button: Literal["left", "middle", "right"] =
         mouse_click(887.2, 68)
         mouse_click(56, 712.56, 'right')
     """
-    x, y = map_coordinates(page, x, y)  # map coordinates to page coordinates
+    x, y = map_coordinates(page, x, y, check_viewport=True)
     if demo_mode != "off":
         smooth_move_visual_cursor_to(page, x, y)
         highlight_by_box(page, {"x": x, "y": y, "width": 1, "height": 1})
@@ -383,7 +383,7 @@ def mouse_dblclick(x: float, y: float, button: Literal["left", "middle", "right"
         mouse_dblclick(5, 236)
         mouse_dblclick(87.5, 354, 'right')
     """
-    x, y = map_coordinates(page, x, y)  # map coordinates to page coordinates
+    x, y = map_coordinates(page, x, y, check_viewport=True)
     if demo_mode != "off":
         smooth_move_visual_cursor_to(page, x, y)
         highlight_by_box(page, {"x": x, "y": y, "width": 1, "height": 1})

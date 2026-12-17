@@ -288,7 +288,7 @@ def call_fun(fun: callable, retry_with_force: bool):
             raise e
 
 
-def map_coordinates(page, x, y):
+def map_coordinates(page, x, y, *, check_viewport=False):
     """
     Maps screenshot coordinates back to page coordinates based on bgym_scale_factor.
 
@@ -299,6 +299,7 @@ def map_coordinates(page, x, y):
         page: Playwright page object (should have _bgym_scale_factor attribute)
         x: X coordinate from VLM (based on scaled screenshot)
         y: Y coordinate from VLM (based on scaled screenshot)
+        check_viewport: reject clicks outside the visible viewport
 
     Returns:
         tuple: (mapped_x, mapped_y) coordinates for use with Playwright
@@ -309,6 +310,20 @@ def map_coordinates(page, x, y):
         page_x, page_y = map_coordinates(page, 300, 450)  # Returns (200.0, 300.0)
     """
     scale_factor = getattr(page, "_bgym_scale_factor", 1.0)
+    if check_viewport:
+        viewport = page.viewport_size
+        if viewport is None:  # resizable window
+            viewport = page.evaluate(
+                "() => ({width: window.innerWidth, height: window.innerHeight})"
+            )
+        width = viewport["width"] * scale_factor
+        height = viewport["height"] * scale_factor
+        # Chromium rounds scaled screenshot dimensions to the nearest pixel.
+        pixel_width, pixel_height = int(width + 0.5), int(height + 0.5)
+        if not (0 <= x < min(width, pixel_width) and 0 <= y < min(height, pixel_height)):
+            raise ValueError(
+                f"Click ({x}, {y}) is outside the viewport ({pixel_width}x{pixel_height} screenshot)."
+            )
 
     # Scale down coordinates to match actual page coordinate system
     mapped_x = x / scale_factor

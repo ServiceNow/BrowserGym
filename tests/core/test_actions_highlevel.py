@@ -880,6 +880,43 @@ dblclick({repr(counter_button.get(BID_ATTR))})
     env.close()
 
 
+@pytest.mark.parametrize("scale,resizeable", [(1, True), (1.5, False), (1.25, False)])
+def test_click_outside_viewport(scale, resizeable):
+    env = gym.make(
+        "browsergym/openended",
+        task_kwargs={"start_url": "about:blank"},
+        viewport={"width": 333, "height": 213},
+        resizeable_window=resizeable,
+        headless=True,
+        slow_mo=0,
+        action_mapping=HighLevelActionSet(subsets=["coord"]).to_python_code,
+    )
+    try:
+        env.reset()
+        page = env.unwrapped.page
+        page._bgym_scale_factor = scale
+        obs, *_ = env.step("mouse_click(0, 0)")
+        assert not obs["last_action_error"]
+        height, width = obs["screenshot"].shape[:2]
+
+        for action in (
+            "mouse_click(-1, 0)",
+            "mouse_dblclick(0, -1)",
+            f"mouse_click({width}, 0)",
+            f"mouse_dblclick(0, {height})",
+        ):
+            obs, *_ = env.step(action)
+            assert "outside" in obs["last_action_error"]
+            assert f"{width}x{height}" in obs["last_action_error"]
+
+        page.evaluate("window.addEventListener('dblclick', () => window.clicked = true)")
+        obs, *_ = env.step(f"mouse_dblclick({width - 1}, {height - 1})")
+        assert not obs["last_action_error"]
+        assert page.evaluate("window.clicked")
+    finally:
+        env.close()
+
+
 def test_mouse_dblclick():
     action_set = HighLevelActionSet(subsets=["coord"])
 
@@ -1090,8 +1127,8 @@ def test_scroll():
     top_x, top_y = extract_coords_from_elem(top)
     bottom_x, bottom_y = extract_coords_from_elem(bottom)
 
-    # no error (click coordinates out of viewport is a silent fail in playwright)
-    assert not obs["last_action_error"]
+    # The agent sees why the off-screen checkbox was not clicked.
+    assert "outside the viewport" in obs["last_action_error"]
     # top checked
     assert top.has_attr("checked")
     # bottom not checked (click didn't go through)
