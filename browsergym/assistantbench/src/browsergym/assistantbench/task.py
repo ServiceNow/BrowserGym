@@ -27,7 +27,7 @@ def get_default_output_file():
 # Load dataset
 
 DATA_DATASET = "AssistantBench/AssistantBench"
-all_tasks = load_dataset(DATA_DATASET, trust_remote_code=True)
+all_tasks = load_dataset(DATA_DATASET)
 
 
 # Extract answers and tasks for validation and test splits
