@@ -1,0 +1,30 @@
+name: Plumber
+
+# Checks the workflows for supply chain and token risks on every pull request
+# and on pushes to main. Nothing is published outside the repository.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  plumber:
+    name: Workflow check
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read # workflow states and one run log, to prove the token scope
+      security-events: write # SARIF upload to Code Scanning
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: getplumber/plumber@v0.7.38
+        with:
+          min-points: 85
+          # pull requests from forks get a read-only token, the upload would fail
+          upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
