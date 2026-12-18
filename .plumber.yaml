@@ -1,0 +1,10 @@
+# Plumber uses its built-in defaults, with only the changes below.
+extends: plumber:default
+
+github:
+  controls:
+    githubActionMustComeFromAuthorizedSources:
+      includePlumberDefaults: true
+      trustedGithubActions:
+        # serves the MiniWoB pages in unit_tests.yml, locked in actions.lock
+        - Eun/http-server-action
