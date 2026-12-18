@@ -1,4 +1,4 @@
 browsergym-core==0.14.4
-datasets
+datasets>=3.6.0
 scipy
 numpy
