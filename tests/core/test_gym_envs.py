@@ -183,6 +183,31 @@ def test_active_page():
     env.close()
 
 
+def test_page_history_reset_between_episodes():
+    action_set = PythonActionSet()
+    env = gym.make(
+        "browsergym/openended",
+        task_kwargs={"start_url": TEST_PAGE},
+        headless=__HEADLESS,
+        slow_mo=__SLOW_MO,
+        timeout=__TIMEOUT,
+        action_mapping=action_set.to_python_code,
+    )
+
+    for _ in range(3):
+        env.reset()
+        env.step("page.context.new_page()")
+        # only pages of the current browser context are tracked
+        pages = env.unwrapped.context.pages
+        assert len(pages) == 2
+        assert all(page in pages for page in env.unwrapped.page_history)
+
+    env.close()
+
+    assert env.unwrapped.page is None
+    assert not env.unwrapped.page_history
+
+
 def test_nested_iframes_default_demo_mode():
     demo_mode = "default"
     action_set = HighLevelActionSet(demo_mode=demo_mode)
