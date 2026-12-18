@@ -101,8 +101,9 @@ frame.get_by_test_id("ba3").click()
         python_code = ""
 
         # extract markdown-style code snippets if detected
-        pattern = re.compile(r"```(?:python)?\n(?P<code>[\s\S]*?)```")
-        if pattern.match(action):
+        # (the fence may come after some explanation text, and may use Windows line endings)
+        pattern = re.compile(r"^```(?:python)?[ \t]*\r?\n(?P<code>[\s\S]*?)```", re.MULTILINE)
+        if pattern.search(action):
             python_code += "\n".join([match.group("code") for match in pattern.finditer(action)])
         # otherwise just use the code action as is
         else:
