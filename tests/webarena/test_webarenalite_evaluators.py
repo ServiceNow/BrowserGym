@@ -56,6 +56,8 @@ class TestWebArenaLiteEvaluators:
             page=mock_page,
         )
 
+        mock_page.context.new_page.assert_not_called()
+        mock_page.close.assert_not_called()
         assert score == 1.0
         mock_page.evaluate.assert_called_with("() => document.querySelector('foo').innerText")
 
@@ -173,6 +175,24 @@ class TestWebArenaLiteEvaluators:
         mock_page.evaluate.assert_not_called()
         eval_page.goto.assert_called_once_with("http://example.com/target")
         eval_page.close.assert_called_once()
+
+    @pytest.mark.parametrize("failure", ["goto", "content"])
+    def test_target_tab_closed_on_error(self, mock_page, tmp_path, failure):
+        target = {
+            "url": "http://example.com/target",
+            "locator": "",
+            "required_contents": {"exact_match": "Hello World"},
+        }
+        config = {"eval": {"eval_types": ["program_html"], "program_html": [target]}}
+        evaluator, config_file = self._create_evaluator(config, tmp_path)
+        eval_page = mock_page.context.new_page.return_value
+        getattr(eval_page, failure).side_effect = playwright.sync_api.TimeoutError("timed out")
+
+        with pytest.raises(playwright.sync_api.TimeoutError, match="timed out"):
+            evaluator(trajectory=[{"action_type": "none"}], config_file=config_file, page=mock_page)
+
+        eval_page.close.assert_called_once()
+        mock_page.close.assert_not_called()
 
     def test_locator_exception_vs_content_mismatch_score(self, mock_page, tmp_path):
         # Documents evaluation-provenance limitation: both locator exception and

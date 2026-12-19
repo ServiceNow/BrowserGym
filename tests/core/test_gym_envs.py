@@ -183,6 +183,26 @@ def test_active_page():
     env.close()
 
 
+def test_failed_validation_restores_active_page(monkeypatch):
+    with gym.make("browsergym/openended", task_kwargs={"start_url": TEST_PAGE}) as env:
+        env.reset()
+        browser = env.unwrapped
+        original = browser.page
+        history = browser.page_history.copy()
+
+        def fail_validation(page, messages):
+            with page.context.new_page() as temporary:
+                browser._activate_page_from_js(temporary)
+                raise RuntimeError("validation failed")
+
+        monkeypatch.setattr(browser.task, "validate", fail_validation)
+        with pytest.raises(RuntimeError, match="validation failed"):
+            browser._task_validate()
+
+        assert browser.page is original
+        assert browser.page_history == history
+
+
 def test_page_history_reset_between_episodes():
     action_set = PythonActionSet()
     env = gym.make(

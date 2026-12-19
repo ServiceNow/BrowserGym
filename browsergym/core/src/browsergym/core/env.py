@@ -547,18 +547,14 @@ document.addEventListener("visibilitychange", () => {
         # back-up these in case validate() navigates pages and messes the history
         prev_active_page = self.page
         prev_page_history = self.page_history.copy()
-        # call validate
-        reward, done, user_message, info = self.task.validate(self.page, self.chat.messages)
-
-        # safety fix, in case validate() did mess up the active page and/or page history
-        if prev_active_page != self.page or prev_page_history != self.page_history:
-            logger.debug(
-                "The active page and / or page history has changed during task.validate(). A recovery fix will be applied."
-            )
-            self.page = prev_active_page
-            self.page_history = prev_page_history
-
-        return reward, done, user_message, info
+        try:
+            return self.task.validate(self.page, self.chat.messages)
+        finally:
+            # Validation may activate a temporary tab even if it raises.
+            if prev_active_page != self.page or prev_page_history != self.page_history:
+                logger.debug("Restoring the active page and page history after task.validate().")
+                self.page = prev_active_page
+                self.page_history = prev_page_history
 
     def _wait_for_user_message(self):
         # if last message is from the assistant, wait for a user message to continue
