@@ -269,61 +269,60 @@ class HTMLContentEvaluator(Evaluator):
 
             # navigate to that url, in a new tab so the agent's page is left untouched
             # (validate() runs after every step, not only at the end of the episode)
-            prev_page = None
-            if target_url != "last":
-                prev_page = page
-                page = page.context.new_page()
-                page.goto(target_url)
-                try:
-                    # networkidle avoids evaluating while the page is still loading resources.
-                    # We tolerate timeouts because some target websites have background
-                    # activity that never truly reaches networkidle. In these cases, we
-                    # fall through and attempt evaluation anyway.
-                    page.wait_for_load_state("networkidle", timeout=3000)
-                except TimeoutError:
-                    pass
-
-            # empty, use the full page
-            if not locator.strip():
-                selected_element = page.content()
-            # use JS to select the element
-            elif locator.startswith("document.") or locator.startswith("[...document."):
-                if "prep_actions" in target:
+            agent_page = page
+            try:
+                if target_url != "last":
+                    page = page.context.new_page()
+                    page.goto(target_url)
                     try:
-                        for prep_action in target["prep_actions"]:
-                            page.evaluate(f"() => {prep_action}")
-                    except Exception:
+                        # networkidle avoids evaluating while the page is still loading resources.
+                        # We tolerate timeouts because some target websites have background
+                        # activity that never truly reaches networkidle. In these cases, we
+                        # fall through and attempt evaluation anyway.
+                        page.wait_for_load_state("networkidle", timeout=3000)
+                    except TimeoutError:
                         pass
-                try:
-                    selected_element = str(page.evaluate(f"() => {locator}"))
-                    if not selected_element:
-                        selected_element = ""
-                except Exception:
-                    # JavaScript evaluation failed; distinguish evaluator failure from a valid empty result.
-                    # Note: yields score 0.0, matching a content mismatch (evaluation-provenance limitation).
-                    selected_element = None
-            elif locator.startswith("lambda:"):
-                try:
-                    locator = locator.lstrip("lambda:")
-                    selected_element = page.evaluate(locator)
-                    if not selected_element:
-                        selected_element = None
-                except Exception:
-                    # JavaScript evaluation failed; distinguish evaluator failure from a valid empty result.
-                    # Note: yields score 0.0, matching a content mismatch (evaluation-provenance limitation).
-                    selected_element = None
-            # run program to call API
-            elif locator.startswith("func:"):  # a helper function
-                func = locator.split("func:")[1]
-                func = func.replace("__page__", "page")
-                selected_element = eval(func)
-            else:
-                raise ValueError(f"Unknown locator: {locator}")
 
-            # close the evaluation tab and go back to the agent's page
-            if prev_page is not None:
-                page.close()
-                page = prev_page
+                # empty, use the full page
+                if not locator.strip():
+                    selected_element = page.content()
+                # use JS to select the element
+                elif locator.startswith("document.") or locator.startswith("[...document."):
+                    if "prep_actions" in target:
+                        try:
+                            for prep_action in target["prep_actions"]:
+                                page.evaluate(f"() => {prep_action}")
+                        except Exception:
+                            pass
+                    try:
+                        selected_element = str(page.evaluate(f"() => {locator}"))
+                        if not selected_element:
+                            selected_element = ""
+                    except Exception:
+                        # JavaScript evaluation failed; distinguish evaluator failure from a valid empty result.
+                        # Note: yields score 0.0, matching a content mismatch (evaluation-provenance limitation).
+                        selected_element = None
+                elif locator.startswith("lambda:"):
+                    try:
+                        locator = locator.lstrip("lambda:")
+                        selected_element = page.evaluate(locator)
+                        if not selected_element:
+                            selected_element = None
+                    except Exception:
+                        # JavaScript evaluation failed; distinguish evaluator failure from a valid empty result.
+                        # Note: yields score 0.0, matching a content mismatch (evaluation-provenance limitation).
+                        selected_element = None
+                # run program to call API
+                elif locator.startswith("func:"):  # a helper function
+                    func = locator.split("func:")[1]
+                    func = func.replace("__page__", "page")
+                    selected_element = eval(func)
+                else:
+                    raise ValueError(f"Unknown locator: {locator}")
+            finally:
+                if page is not agent_page:
+                    page.close()
+                    page = agent_page
 
             # If the selected element is None, then the page is wrong
             if selected_element is None:
