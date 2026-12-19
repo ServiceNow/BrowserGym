@@ -131,6 +131,19 @@ def test_evaluate_comma_numbers(prediction: str, gold_answer: str, expected_scor
     )
 
 
+@pytest.mark.parametrize(
+    "value, gold",
+    [(45, "45"), ("45", "45"), (45.0, "45"), ("1,000", "1000"), (-5, "-5"), (40, "45"), (0, "0")],
+)
+def test_singleton_numeric_prediction_matches_scalar(value, gold):
+    assert question_scorer(json.dumps([value]), gold) == question_scorer(json.dumps(value), gold)
+
+
+def test_numeric_prediction_requires_one_value():
+    assert question_scorer("[]", "45") == (0.0, 0.0)
+    assert question_scorer("[45, 46]", "45") == (0.0, 1.0)
+
+
 def test_evaluate_comma_numbers_in_dicts():
     """
     Validates the dict-evaluation path (evaluate_dicts.py) also applies the

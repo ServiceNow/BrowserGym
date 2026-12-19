@@ -74,15 +74,14 @@ def fix_number(number):
 
 
 def fix_prediction(prediction, gold_answer, evaluator):
+    # Unwrap before normalization so fix_number runs once, just as for a scalar.
     if (
-        type(prediction) == list
+        evaluator == "number"
+        and isinstance(prediction, list)
         and len(prediction) == 1
-        and (
-            type(prediction[0]) == int
-            or ((type(prediction[0]) == str) and prediction[0].isnumeric())
-        )
+        and type(prediction[0]) in (int, float, str)
     ):
-        prediction = fix_number(prediction[0])
+        prediction = prediction[0]
 
     if type(prediction) != list:
         prediction, is_num = fix_number(prediction)
