@@ -210,3 +210,26 @@ class TestWebArenaLiteEvaluators:
             page=mock_page,
         )
         assert score_exception == 0.0
+
+    def test_string_match_must_include_or_alternatives(self, mock_page, tmp_path):
+        # Same reference as task 94 (old_task_id 386): either alternative is a correct answer.
+        config = {
+            "intent": "What is the rating of Ugreen lightning to 3.5mm cable",
+            "eval": {
+                "eval_types": ["string_match"],
+                "reference_answers": {"must_include": ["65 |OR| 3"]},
+            },
+        }
+        evaluator, config_file = self._create_evaluator(config, tmp_path)
+
+        def score(answer):
+            return evaluator(
+                trajectory=[{}, {"action_type": "stop", "answer": answer}],
+                config_file=config_file,
+                page=mock_page,
+            )
+
+        assert score("3") == 1.0
+        assert score("The rating is 65%") == 1.0
+        assert score("5") == 0.0
+        assert score("3.1") == 0.0

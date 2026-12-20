@@ -137,10 +137,14 @@ class StringEvaluator(Evaluator):
                 case "must_include":
                     assert isinstance(value, list)
                     for must_value in value:
-                        score *= self.must_include(
-                            ref=must_value,
-                            pred=pred,
-                            tokenize=(len(value) == 1),
+                        value_or = must_value.split(" |OR| ")
+                        score *= any(
+                            self.must_include(
+                                ref=v,
+                                pred=pred,
+                                tokenize=(len(value) == 1),
+                            )
+                            for v in value_or
                         )
                 case "fuzzy_match":
                     intent = configs["intent"]
