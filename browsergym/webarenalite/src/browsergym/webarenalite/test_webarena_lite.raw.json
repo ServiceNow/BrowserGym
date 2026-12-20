@@ -2605,7 +2605,9 @@
                 "string_match"
             ],
             "reference_answers": {
-                "must_include": "yjlou"
+                "must_include": [
+                    "yjlou"
+                ]
             },
             "reference_url": "",
             "program_html": [],

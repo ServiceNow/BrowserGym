@@ -4,6 +4,7 @@ import pathlib
 import tempfile
 from unittest.mock import MagicMock, patch
 
+import importlib.resources
 import importlib.util
 import pytest
 import playwright.sync_api
@@ -32,6 +33,25 @@ class TestWebArenaLiteEvaluators:
         config_file = tmp_path / "eval_config.json"
         config_file.write_text(json.dumps(config_dict))
         return evaluator_router(str(config_file)), str(config_file)
+
+    def test_shipped_task_81_scores_correct_answer(self, mock_page, tmp_path):
+        configs = json.loads(
+            importlib.resources.files("browsergym.webarenalite")
+            .joinpath("test_webarena_lite.raw.json")
+            .read_text()
+        )
+        (config,) = [conf for conf in configs if conf["task_id"] == 81]
+        evaluator, config_file = self._create_evaluator(config, tmp_path)
+
+        def score(answer):
+            return evaluator(
+                trajectory=[{}, {"action_type": "stop", "answer": answer}],
+                config_file=config_file,
+                page=mock_page,
+            )
+
+        assert score("yjlou") == 1.0
+        assert score("byteblaze") == 0.0
 
     def test_successful_locator_normal_scoring(self, mock_page, tmp_path):
         # 1. Locator returns normal non-empty text.
