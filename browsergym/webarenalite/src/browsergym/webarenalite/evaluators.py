@@ -304,7 +304,7 @@ class HTMLContentEvaluator(Evaluator):
                     selected_element = None
             elif locator.startswith("lambda:"):
                 try:
-                    locator = locator.lstrip("lambda:")
+                    locator = locator.removeprefix("lambda:")
                     selected_element = page.evaluate(locator)
                     if not selected_element:
                         selected_element = None
