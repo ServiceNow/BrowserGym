@@ -191,7 +191,7 @@ def extract_screenshot(page: playwright.sync_api.Page):
 
 # we could handle more data items here if needed
 __BID_EXPR = r"([a-zA-Z0-9]+)"
-__DATA_REGEXP = re.compile(r"^browsergym_id_" + __BID_EXPR + r"\s?" + r"(.*)")
+__DATA_REGEXP = re.compile(r"^browsergym_id_" + __BID_EXPR + r"\s?" + r"(.*)", re.DOTALL)
 
 
 def extract_data_items_from_aria(string: str, log_level: int = logging.NOTSET):
@@ -570,7 +570,7 @@ def extract_merged_axtree(page: playwright.sync_api.Page):
                     # root node should always be the first node in the AXTree
                     frame_root_node = frame_axtrees[frame_id]["nodes"][0]
                     assert frame_root_node["frameId"] == frame_id
-                    node["childIds"].append(frame_root_node["nodeId"])
+                    node.setdefault("childIds", []).append(frame_root_node["nodeId"])
                 else:
                     logger.warning(
                         f"AXTree merging: extracted AXTree does not contain frameId '{frame_id}', skipping"
