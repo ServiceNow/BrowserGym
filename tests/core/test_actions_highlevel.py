@@ -110,6 +110,20 @@ def test_action_parser():
     ]
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_action_keeps_tabs_in_strings(strict):
+    action_set = HighLevelActionSet(strict=strict)
+
+    # tab characters inside string arguments, single and triple quoted
+    for text in ["name\tqty", "def f():\n\treturn 1"]:
+        for quoted in [f'"""{text}"""', f"'''{text}'''"]:
+            python_code = action_set.to_python_code(f'fill("12", {quoted})')
+            assert python_code.endswith(f"\nfill('12', {repr(text)})\n")
+
+    python_code = action_set.to_python_code('fill("12",\t"a\tb")\n\tclick("13")')
+    assert python_code.endswith("\nfill('12', 'a\\tb')\nclick('13')\n")
+
+
 def test_valid_action():
     action_set = HighLevelActionSet()
 
