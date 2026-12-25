@@ -76,7 +76,8 @@ def _build_highlevel_action_parser() -> pp.ParserElement:
     multiple_function_calls = pp.DelimitedList(pp.Group(function_call), delim="")
     multiple_function_calls.ignore(pp.python_style_comment())
 
-    parser = multiple_function_calls
+    # pyparsing expands tabs to spaces by default, which would alter string arguments
+    parser = multiple_function_calls.parse_with_tabs()
 
     return parser
 
