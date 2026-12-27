@@ -205,7 +205,8 @@ class Benchmark(DataClassJsonMixin):
     def subset_from_task_ratio(self, ratio, seed):
         """Get a random subset of the tasks given a ratio and seed."""
         rng = random.Random(seed)
-        task_names = list(set([env_args.task_name for env_args in self.env_args_list]))
+        # sort, as the order of a set of strings changes from one python process to the next
+        task_names = sorted(set([env_args.task_name for env_args in self.env_args_list]))
         rng.shuffle(task_names)
         num_tasks = int(len(task_names) * ratio)
         task_name_subset = task_names[:num_tasks]

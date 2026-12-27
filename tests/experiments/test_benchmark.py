@@ -135,6 +135,17 @@ def test_benchmark_subset_from_task_ratio():
     assert dict_1 != dict_2
 
 
+def test_benchmark_subset_from_task_ratio_is_reproducible():
+    benchmark: Benchmark = DEFAULT_BENCHMARKS["webarena"]()
+    benchmark_subset = benchmark.subset_from_task_ratio(ratio=0.01, seed=42)
+
+    # Fixed task list, as two calls in the same process can agree when two processes do not
+    task_ids = [306, 419, 476, 535, 651, 656, 666, 768]
+    assert [env_args.task_name for env_args in benchmark_subset.env_args_list] == [
+        f"webarena.{task_id}" for task_id in task_ids
+    ]
+
+
 def test_prepare_backend_miniwob():
     MINIWOB_URL = os.environ["MINIWOB_URL"]
     try:
