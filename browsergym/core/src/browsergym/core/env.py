@@ -639,10 +639,11 @@ document.addEventListener("visibilitychange", () => {
             return obs
         for retries_left in reversed(range(EXTRACT_OBS_MAX_TRIES)):
             try:
-                # pre-extraction, mark dom elements (set bid, set dynamic attributes like value and checked)
-                _pre_extract(self.page, tags_to_mark=self.tags_to_mark, lenient=(retries_left == 0))
+                dynamic_attributes = _pre_extract(
+                    self.page, tags_to_mark=self.tags_to_mark, lenient=(retries_left == 0)
+                )
 
-                dom = extract_dom_snapshot(self.page)
+                dom = extract_dom_snapshot(self.page, dynamic_attributes=dynamic_attributes)
                 axtree = extract_merged_axtree(self.page)
                 focused_element_bid = extract_focused_element_bid(self.page)
                 scale_factor = getattr(self.page, "_bgym_scale_factor", 1.0)

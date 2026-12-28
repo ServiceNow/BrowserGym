@@ -29,11 +29,13 @@ def _pre_extract(
     lenient: bool = False,
 ):
     """
-    pre-extraction routine, marks dom elements (set bid and dynamic attributes like value and checked)
+    Marks DOM elements and collects live values and checked states by bid.
     """
     js_frame_mark_elements = pkgutil.get_data(__name__, "javascript/frame_mark_elements.js").decode(
         "utf-8"
     )
+
+    dynamic_attributes = {}
 
     # we can't run this loop in JS due to Same-Origin Policy
     # (can't access the content of an iframe from a another one)
@@ -42,10 +44,11 @@ def _pre_extract(
         logger.debug(f"Marking frame {repr(frame_bid)}")
 
         # mark all DOM elements in the frame (it will use the parent frame element's bid as a prefix)
-        warning_msgs = frame.evaluate(
+        warning_msgs, frame_attributes = frame.evaluate(
             js_frame_mark_elements,
             [frame_bid, BID_ATTR, tags_to_mark],
         )
+        dynamic_attributes.update(frame_attributes)
         # print warning messages if any
         for msg in warning_msgs:
             logger.warning(msg)
@@ -77,6 +80,7 @@ def _pre_extract(
 
     # mark all frames recursively
     mark_frames_recursive(page.main_frame, frame_bid="")
+    return dynamic_attributes
 
 
 def _post_extract(page: playwright.sync_api.Page):
@@ -219,6 +223,7 @@ def extract_dom_snapshot(
     include_dom_rects: bool = True,
     include_paint_order: bool = True,
     temp_data_cleanup: bool = True,
+    dynamic_attributes=None,
 ):
     """
     Extracts the DOM snapshot of a Playwright page using Chrome DevTools Protocol.
@@ -229,6 +234,7 @@ def extract_dom_snapshot(
         include_dom_rects: whether to include DOM rectangles (offsetRects, clientRects, scrollRects) in the snapshot.
         include_paint_order: whether to include paint orders in the snapshot.
         temp_data_cleanup: whether to clean up the temporary data stored in the ARIA attributes.
+        dynamic_attributes: live attribute values indexed by bid.
 
     Returns:
         A document snapshot, including the full DOM tree of the root node (including iframes,
@@ -253,7 +259,41 @@ def extract_dom_snapshot(
         pop_bids_from_attribute(dom_snapshot, "aria-roledescription")
         pop_bids_from_attribute(dom_snapshot, "aria-description")
 
+    if dynamic_attributes:
+        _apply_dynamic_attributes(dom_snapshot, dynamic_attributes)
+
     return dom_snapshot
+
+
+def _apply_dynamic_attributes(dom_snapshot, dynamic_attributes):
+    strings = dom_snapshot["strings"]
+    string_ids = {value: i for i, value in enumerate(strings)}
+
+    def string_id(value):
+        index = string_ids.setdefault(value, len(strings))
+        if index == len(strings):
+            strings.append(value)
+        return index
+
+    for document in dom_snapshot["documents"]:
+        for node_attributes in document["nodes"]["attributes"]:
+            attributes = {
+                strings[name]: (name, value)
+                for name, value in zip(node_attributes[::2], node_attributes[1::2])
+            }
+            if BID_ATTR not in attributes:
+                continue
+            bid = strings[attributes[BID_ATTR][1]]
+            if bid not in dynamic_attributes:
+                continue
+
+            # Keep live state in the snapshot without changing the page's defaults.
+            for name, value in dynamic_attributes[bid].items():
+                if value is None:
+                    attributes.pop(name, None)
+                else:
+                    attributes[name] = (string_id(name), string_id(value))
+            node_attributes[:] = [index for pair in attributes.values() for index in pair]
 
 
 def pop_bids_from_attribute(dom_snapshot, attr: str):
