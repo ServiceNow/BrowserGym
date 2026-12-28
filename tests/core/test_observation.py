@@ -331,6 +331,49 @@ def test_dom_has_bids_no_aria(url):
     env.close()
 
 
+def test_observation_preserves_form_defaults(tmp_path):
+    form = tmp_path / "form.html"
+    form.write_text(
+        """
+        <form>
+          <input id="text" value="original">
+          <textarea id="notes">original notes</textarea>
+          <input id="on" type="checkbox" checked>
+          <input id="off" type="checkbox">
+          <button type="reset">Reset</button>
+        </form>
+        """
+    )
+    with gym.make(
+        "browsergym/openended",
+        task_kwargs={"start_url": form.as_uri()},
+        headless=__HEADLESS,
+        timeout=__TIMEOUT,
+    ) as env:
+        env.reset()
+        page = env.unwrapped.page
+        page.locator("#text").fill("edited")
+        page.locator("#notes").fill("edited notes")
+        page.locator("#on").uncheck()
+        page.locator("#off").check()
+
+        obs, *_ = env.step("noop(0)")
+        assert not obs["last_action_error"]
+        dom = bs4.BeautifulSoup(flatten_dom_to_str(obs["dom_object"]), "lxml")
+        assert dom.select_one("#text")["value"] == "edited"
+        assert dom.select_one("#notes")["value"] == "edited notes"
+        assert not dom.select_one("#on").has_attr("checked")
+        assert dom.select_one("#off").has_attr("checked")
+
+        page.get_by_role("button", name="Reset").click()
+        assert (
+            page.locator("#text").input_value(),
+            page.locator("#notes").input_value(),
+            page.locator("#on").is_checked(),
+            page.locator("#off").is_checked(),
+        ) == ("original", "original notes", True, False)
+
+
 def test_dom_to_text_special_characters():
     env = gym.make(
         "browsergym/openended",

@@ -52,6 +52,7 @@ async ([parent_bid, bid_attr_name, tags_to_mark]) => {
     )
 
     let all_bids = new Set();
+    const dynamic_attributes = [];
 
     // get all DOM elements in the current frame (does not include elements in shadowDOMs)
     let elements = Array.from(document.querySelectorAll('*'));
@@ -90,18 +91,12 @@ async ([parent_bid, bid_attr_name, tags_to_mark]) => {
         elem.setAttribute('browsergym_visibility_ratio', 0);
         elems_to_be_visited.add(elem);
         intersection_observer.observe(elem);
-        // write dynamic element values to the DOM
+        const attributes = {};
         if (typeof elem.value !== 'undefined') {
-            elem.setAttribute("value", elem.value);
+            attributes.value = `${elem.value}`;
         }
-        // write dynamic checked properties to the DOM
         if (typeof elem.checked !== 'undefined') {
-            if (elem.checked === true) {
-                elem.setAttribute("checked", "");
-            }
-            else {
-                elem.removeAttribute("checked");
-            }
+            attributes.checked = elem.checked === true ? "" : null;
         }
         // add the element global id (browsergym id) to a custom HTML attribute
         // https://playwright.dev/docs/locators#locate-by-test-id
@@ -138,6 +133,10 @@ async ([parent_bid, bid_attr_name, tags_to_mark]) => {
             elem.setAttribute(bid_attr_name, `${elem_global_bid}`);
         }
         all_bids.add(elem_global_bid);
+
+        if (Object.keys(attributes).length > 0) {
+            dynamic_attributes.push([elem_global_bid, attributes]);
+        }
 
         // Hack: store custom data inside ARIA attributes (will be available in DOM and AXTree)
         //  - elem_global_bid: global element identifier (unique over multiple frames)
@@ -192,7 +191,7 @@ async ([parent_bid, bid_attr_name, tags_to_mark]) => {
     // disconnect intersection observer
     intersection_observer.disconnect();
 
-    return warning_msgs;
+    return [warning_msgs, dynamic_attributes];
 }
 
 async function until(f, timeout, interval=40) {
