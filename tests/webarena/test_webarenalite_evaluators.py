@@ -33,6 +33,49 @@ class TestWebArenaLiteEvaluators:
         config_file.write_text(json.dumps(config_dict))
         return evaluator_router(str(config_file)), str(config_file)
 
+    @pytest.mark.parametrize(
+        "url, expected",
+        [
+            ("https://git.example/issues/8", 1.0),
+            ("https://git.example/issues/8/?view=full", 1.0),
+            ("https://git.example/issues/8/notes", 1.0),
+            ("https://git.example/issues/80", 0.0),
+            ("https://other.example/git.example/issues/8", 0.0),
+        ],
+    )
+    def test_url_match_path_boundaries(self, mock_page, tmp_path, url, expected):
+        config = {
+            "eval": {"eval_types": ["url_match"], "reference_url": "https://git.example/issues/8"}
+        }
+        evaluator, config_file = self._create_evaluator(config, tmp_path)
+        mock_page.url = url
+        assert evaluator(trajectory=[], config_file=config_file, page=mock_page) == expected
+
+    @pytest.mark.parametrize(
+        "path, expected",
+        [
+            ("/a?x=1", 1.0),
+            ("/b?y=2&extra=3", 1.0),
+            ("/c?x=3", 1.0),
+            ("/a?x=3&y=2", 0.0),
+            ("/a?y=2", 0.0),
+            ("/a?x=2&y=2", 0.0),
+        ],
+    )
+    def test_url_match_independent_alternatives(self, mock_page, tmp_path, path, expected):
+        config = {
+            "eval": {
+                "eval_types": ["url_match"],
+                "reference_url": (
+                    "https://shop.example/a?x=1 |OR| https://shop.example/b?y=2"
+                    " |OR| https://shop.example/c?x=3"
+                ),
+            }
+        }
+        evaluator, config_file = self._create_evaluator(config, tmp_path)
+        mock_page.url = "https://shop.example" + path
+        assert evaluator(trajectory=[], config_file=config_file, page=mock_page) == expected
+
     def test_successful_locator_normal_scoring(self, mock_page, tmp_path):
         # 1. Locator returns normal non-empty text.
         config = {
