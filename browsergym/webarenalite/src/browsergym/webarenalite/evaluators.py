@@ -4,12 +4,11 @@ base class for evaluation
 """
 
 # answer string match
-import collections
 import html
 import importlib
 import json
 import time
-import urllib
+import urllib.parse
 from pathlib import Path
 from typing import Union
 
@@ -177,56 +176,29 @@ class URLEvaluator(Evaluator):
         with open(config_file, "r") as f:
             configs = json.load(f)
 
-        def clean_url(url: str) -> str:
-            url = str(url)
-            url = url.rstrip("/")
-            return url
-
-        def parse_url(url: str) -> tuple[str, dict[str, list[str]]]:
-            """Parse a URL into its base, path, and query components."""
-            parsed_url = urllib.parse.urlparse(url)
-            base_path = parsed_url.netloc + parsed_url.path
-            query = urllib.parse.parse_qs(parsed_url.query)
-            return base_path, query
-
-        def parse_urls(
-            urls: list[str],
-        ) -> tuple[list[str], dict[str, set[str]]]:
-            """Parse a list of URLs."""
-            base_paths = []
-            queries = collections.defaultdict(set)
-            for url in urls:
-                base_path, query = parse_url(url)
-                base_paths.append(base_path)
-                for k, v in query.items():
-                    queries[k].update(v)
-            return base_paths, queries
-
-        pred = clean_url(page.url)
-        ref_urls = configs["eval"]["reference_url"].split(" |OR| ")
-        ref_urls = [clean_url(url) for url in ref_urls]
         matching_rule = configs["eval"].get("url_note", "GOLD in PRED")
-        if matching_rule == "GOLD in PRED":
-            ref_base_paths, ref_queries = parse_urls(ref_urls)
-            pred_base_paths, pred_query = parse_url(pred)
-
-            base_score = float(
-                any([ref_base_path in pred_base_paths for ref_base_path in ref_base_paths])
-            )
-            query_score = 1.0
-            for k, possible_values in ref_queries.items():
-                query_score *= float(
-                    any(
-                        possible_ref_value in pred_query.get(k, [])
-                        for possible_ref_value in possible_values
-                    )
-                )
-            score = base_score * query_score
-
-        else:
+        if matching_rule != "GOLD in PRED":
             raise ValueError(f"Unknown matching rule: {matching_rule}")
 
-        return score
+        pred = urllib.parse.urlparse(page.url)
+        pred_path = pred.path.rstrip("/")
+        pred_query = urllib.parse.parse_qs(pred.query)
+
+        def matches(url: str) -> bool:
+            ref = urllib.parse.urlparse(url)
+            if ref.netloc.lower() != pred.netloc.lower():
+                return False
+            # Allow a subpath, but keep /issues/8 distinct from /issues/80.
+            ref_path = ref.path.rstrip("/")
+            if pred_path != ref_path and not pred_path.startswith(ref_path + "/"):
+                return False
+            return all(
+                any(value in pred_query.get(key, []) for value in values)
+                for key, values in urllib.parse.parse_qs(ref.query).items()
+            )
+
+        ref_urls = configs["eval"]["reference_url"].split(" |OR| ")
+        return float(any(matches(url) for url in ref_urls))
 
 
 class HTMLContentEvaluator(Evaluator):
