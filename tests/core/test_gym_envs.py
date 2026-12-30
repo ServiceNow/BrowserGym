@@ -1,9 +1,12 @@
 import os
 import pathlib
+import signal
+import threading
 from time import time
 
 import bs4
 import gymnasium as gym
+import playwright.sync_api
 import pytest
 
 # register openended gym environments
@@ -206,6 +209,49 @@ def test_page_history_reset_between_episodes():
 
     assert env.unwrapped.page is None
     assert not env.unwrapped.page_history
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        # the action waits for the page
+        "page.evaluate('() => new Promise(() => {})')",
+        # the page blocks after the action, and the observation waits for it
+        "page.evaluate('() => { setTimeout(() => { while (true); }, 200) }')",
+    ],
+    ids=["during_action", "during_observation"],
+)
+def test_page_crash_raises_an_error(action: str):
+    env = gym.make(
+        "browsergym/openended",
+        task_kwargs={"start_url": BASIC_IFRAME_PAGE},
+        headless=__HEADLESS,
+        slow_mo=__SLOW_MO,
+        timeout=__TIMEOUT,
+        action_mapping=None,
+    )
+    env.reset()
+
+    cdp = env.unwrapped.browser.new_browser_cdp_session()
+    processes = cdp.send("SystemInfo.getProcessInfo")["processInfo"]
+
+    def kill(process_type: str):
+        for process in processes:
+            if process["type"] == process_type:
+                os.kill(process["id"], signal.SIGKILL)
+
+    threading.Timer(2, kill, ["renderer"]).start()
+    # if the step hangs, end it
+    hang = threading.Timer(20, kill, ["browser"])
+    hang.start()
+
+    with pytest.raises((RuntimeError, playwright.sync_api.Error)):
+        env.step(action)
+
+    assert hang.is_alive(), "The step hung after the page crashed."
+    hang.cancel()
+
+    env.close()
 
 
 def test_nested_iframes_default_demo_mode():
