@@ -235,6 +235,7 @@ class BrowserEnv(gym.Env, ABC):
 
         # pages from a previous episode belong to a closed context, drop them
         self.page_history = {}
+        self.page_crashed = False
 
         # create a new task
         self.task = self.task_entrypoint(seed=seed, **self.task_kwargs)
@@ -301,6 +302,9 @@ class BrowserEnv(gym.Env, ABC):
 
         # set default timeout
         self.context.set_default_timeout(timeout)
+
+        # raise an error if a page crashes (the page's renderer process dies)
+        self.context.on("page", lambda page: page.on("crash", self._on_page_crash))
 
         # hack: keep track of the active page with a javascript callback
         # there is no concept of active page in playwright
@@ -595,7 +599,16 @@ document.addEventListener("visibilitychange", () => {
 
         self.page = page
 
+    def _on_page_crash(self, page: playwright.sync_api.Page):
+        logger.error(f"The page crashed: {page}")
+        self.page_crashed = True
+        # calls that wait for a crashed page can hang forever, unless the page is closed
+        page.close()
+
     def _active_page_check(self):
+        if self.page_crashed:
+            raise RuntimeError("Unexpected: a page has crashed.")
+
         # make sure there is always a page open
         # if all pages have been closed, create a new page
         if len(self.context.pages) == 0:
