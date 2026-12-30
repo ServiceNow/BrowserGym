@@ -7,6 +7,7 @@ import importlib.resources
 import json
 import logging
 import tempfile
+import zipfile
 from pathlib import Path
 
 import playwright.sync_api
@@ -29,6 +30,36 @@ from webarena_verified.types.eval import (
 from webarena_verified.types.tracing import NetworkTrace
 
 logger = logging.getLogger(__name__)
+
+# The request and response bodies that webarena-verified can parse
+BODY_TYPES = ("application/x-www-form-urlencoded", "application/json", "multipart/form-data")
+
+
+def load_network_trace(trace_path: Path) -> NetworkTrace:
+    """
+    Load a Playwright trace with the bodies of its requests and responses.
+
+    Playwright saves the bodies as separate files in the trace and leaves their text empty in the
+    list of requests. NetworkTrace.from_content reads only that list, so without the bodies all
+    checks of post_data and response_content fail.
+    """
+    trace = NetworkTrace.from_content(trace_path)
+    bodies = [
+        body
+        for event in trace.events
+        for body in (event.data["request"].get("postData"), event.data["response"].get("content"))
+        if body and not body.get("text") and any(t in body.get("mimeType", "") for t in BODY_TYPES)
+    ]
+    if not bodies:
+        return trace
+
+    with zipfile.ZipFile(trace_path) as trace_zip:
+        files = set(trace_zip.namelist())
+        for body in bodies:
+            file = f"resources/{body.get('_sha1')}"
+            if file in files:
+                body["text"] = trace_zip.read(file).decode("utf-8", errors="replace")
+    return trace
 
 
 class WebArenaVerifiedEvaluator:
@@ -106,7 +137,7 @@ class WebArenaVerifiedEvaluator:
             context = TaskEvalContext(
                 task=task,
                 agent_response_raw=trajectory[-1].get("answer"),
-                network_trace=NetworkTrace.from_content(trace_path),
+                network_trace=load_network_trace(trace_path),
                 config=self.evaluator.config,
             )
 
