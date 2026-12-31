@@ -210,3 +210,67 @@ class TestWebArenaLiteEvaluators:
             page=mock_page,
         )
         assert score_exception == 0.0
+
+    @pytest.mark.parametrize(
+        "reference_url,page_url,expected",
+        [
+            # exact match, with or without trailing slash
+            ("http://shop.local/contact", "http://shop.local/contact", 1.0),
+            ("http://shop.local/contact/", "http://shop.local/contact", 1.0),
+            ("http://shop.local/contact", "http://shop.local/contact/", 1.0),
+            # sub-paths of the reference path still match
+            (
+                "http://shop.local/admin/edit/id/1",
+                "http://shop.local/admin/edit/id/1/key/abc/",
+                1.0,
+            ),
+            # extra query parameters in the page URL are allowed
+            ("http://shop.local/search?q=chairs", "http://shop.local/search?q=chairs&p=2", 1.0),
+            ("http://shop.local/search?q=chairs", "http://shop.local/search?q=tables", 0.0),
+            ("http://shop.local/search?q=chairs", "http://shop.local/search", 0.0),
+            # host and path must not be matched as plain substrings
+            ("http://shop.local/search", "http://evil.example/shop.local/search", 0.0),
+            ("http://shop.local/search", "http://shop.local/search-wrong", 0.0),
+            ("http://shop.local/f/books", "http://shop.local/f/booksellers", 0.0),
+            ("http://shop.local:7770/contact", "http://shop.local:7771/contact", 0.0),
+            # |OR| alternatives are checked independently, each with its own query
+            (
+                "http://shop.local/a?x=1 |OR| http://shop.local/b?y=2",
+                "http://shop.local/a?x=1",
+                1.0,
+            ),
+            (
+                "http://shop.local/a?x=1 |OR| http://shop.local/b?y=2",
+                "http://shop.local/b?y=2",
+                1.0,
+            ),
+            (
+                "http://shop.local/a?x=1 |OR| http://shop.local/b?y=2",
+                "http://shop.local/a?y=2",
+                0.0,
+            ),
+            (
+                "http://shop.local/a?x=1 |OR| http://shop.local/b?y=2",
+                "http://shop.local/c?x=1&y=2",
+                0.0,
+            ),
+        ],
+    )
+    def test_url_match(self, mock_page, tmp_path, reference_url, page_url, expected):
+        config = {
+            "eval": {
+                "eval_types": ["url_match"],
+                "reference_url": reference_url,
+                "url_note": "GOLD in PRED",
+            }
+        }
+        mock_page.url = page_url
+
+        evaluator, config_file = self._create_evaluator(config, tmp_path)
+        score = evaluator(
+            trajectory=[{"action_type": "stop"}],
+            config_file=config_file,
+            page=mock_page,
+        )
+
+        assert score == expected
