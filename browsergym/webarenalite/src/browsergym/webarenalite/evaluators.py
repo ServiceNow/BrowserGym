@@ -4,12 +4,11 @@ base class for evaluation
 """
 
 # answer string match
-import collections
 import html
 import importlib
 import json
 import time
-import urllib
+import urllib.parse
 from pathlib import Path
 from typing import Union
 
@@ -182,46 +181,35 @@ class URLEvaluator(Evaluator):
             url = url.rstrip("/")
             return url
 
-        def parse_url(url: str) -> tuple[str, dict[str, list[str]]]:
-            """Parse a URL into its base, path, and query components."""
+        def parse_url(url: str) -> tuple[str, str, dict[str, list[str]]]:
+            """Parse a URL into its host, path, and query components."""
             parsed_url = urllib.parse.urlparse(url)
-            base_path = parsed_url.netloc + parsed_url.path
+            netloc = parsed_url.netloc.lower()
+            path = parsed_url.path.rstrip("/")
             query = urllib.parse.parse_qs(parsed_url.query)
-            return base_path, query
+            return netloc, path, query
 
-        def parse_urls(
-            urls: list[str],
-        ) -> tuple[list[str], dict[str, set[str]]]:
-            """Parse a list of URLs."""
-            base_paths = []
-            queries = collections.defaultdict(set)
-            for url in urls:
-                base_path, query = parse_url(url)
-                base_paths.append(base_path)
-                for k, v in query.items():
-                    queries[k].update(v)
-            return base_paths, queries
+        def path_matches(ref_path: str, pred_path: str) -> bool:
+            """The predicted path must be the reference path or one of its sub-paths."""
+            return pred_path == ref_path or pred_path.startswith(ref_path + "/")
+
+        def url_matches(ref_url: str, pred_url: str) -> bool:
+            ref_netloc, ref_path, ref_query = parse_url(ref_url)
+            pred_netloc, pred_path, pred_query = parse_url(pred_url)
+            if ref_netloc != pred_netloc or not path_matches(ref_path, pred_path):
+                return False
+            return all(
+                any(ref_value in pred_query.get(k, []) for ref_value in ref_values)
+                for k, ref_values in ref_query.items()
+            )
 
         pred = clean_url(page.url)
         ref_urls = configs["eval"]["reference_url"].split(" |OR| ")
         ref_urls = [clean_url(url) for url in ref_urls]
         matching_rule = configs["eval"].get("url_note", "GOLD in PRED")
         if matching_rule == "GOLD in PRED":
-            ref_base_paths, ref_queries = parse_urls(ref_urls)
-            pred_base_paths, pred_query = parse_url(pred)
-
-            base_score = float(
-                any([ref_base_path in pred_base_paths for ref_base_path in ref_base_paths])
-            )
-            query_score = 1.0
-            for k, possible_values in ref_queries.items():
-                query_score *= float(
-                    any(
-                        possible_ref_value in pred_query.get(k, [])
-                        for possible_ref_value in possible_values
-                    )
-                )
-            score = base_score * query_score
+            # each |OR| alternative is checked on its own, with its own query parameters
+            score = float(any(url_matches(ref_url, pred) for ref_url in ref_urls))
 
         else:
             raise ValueError(f"Unknown matching rule: {matching_rule}")
