@@ -603,11 +603,17 @@ document.addEventListener("visibilitychange", () => {
             self.page = self.context.new_page()
 
         # if the active page got closed, get the last active page from the history
-        while self.page_history and (self.page.is_closed() or self.page not in self.context.pages):
-            self.page_history.pop(self.page)  # remove active page from history
-            self.page = list(self.page_history.keys())[
-                -1
-            ]  # set last active page as the active page (most recent)
+        while self.page.is_closed() or self.page not in self.context.pages:
+            if self.page in self.page_history:
+                self.page_history.pop(self.page)  # remove active page from history
+            if self.page_history:
+                self.page = list(self.page_history.keys())[
+                    -1
+                ]  # set last active page as the active page (most recent)
+            else:
+                if self.context.pages:
+                    self.page = self.context.pages[-1]
+                break
 
         # active page should share the same browser context with the environment
         if self.page not in self.context.pages:
