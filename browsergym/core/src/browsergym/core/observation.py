@@ -1,4 +1,5 @@
 import base64
+import gc
 import io
 import logging
 import pkgutil
@@ -18,6 +19,17 @@ MARK_FRAMES_MAX_TRIES = 3
 
 logger = logging.getLogger(__name__)
 
+_FRAME_BID_REGEXP = re.compile(r"^[a-z][a-zA-Z]*$")
+_JS_RESOURCE_CACHE: dict[str, str] = {}
+
+
+def _get_js_resource(filename: str) -> str:
+    js = _JS_RESOURCE_CACHE.get(filename)
+    if js is None:
+        js = pkgutil.get_data(__name__, f"javascript/{filename}").decode("utf-8")
+        _JS_RESOURCE_CACHE[filename] = js
+    return js
+
 
 class MarkingError(Exception):
     pass
@@ -31,14 +43,12 @@ def _pre_extract(
     """
     pre-extraction routine, marks dom elements (set bid and dynamic attributes like value and checked)
     """
-    js_frame_mark_elements = pkgutil.get_data(__name__, "javascript/frame_mark_elements.js").decode(
-        "utf-8"
-    )
+    js_frame_mark_elements = _get_js_resource("frame_mark_elements.js")
 
     # we can't run this loop in JS due to Same-Origin Policy
     # (can't access the content of an iframe from a another one)
     def mark_frames_recursive(frame, frame_bid: str):
-        assert frame_bid == "" or re.match(r"^[a-z][a-zA-Z]*$", frame_bid)
+        assert frame_bid == "" or _FRAME_BID_REGEXP.match(frame_bid)
         logger.debug(f"Marking frame {repr(frame_bid)}")
 
         # mark all DOM elements in the frame (it will use the parent frame element's bid as a prefix)
@@ -80,27 +90,26 @@ def _pre_extract(
 
 
 def _post_extract(page: playwright.sync_api.Page):
-    js_frame_unmark_elements = pkgutil.get_data(
-        __name__, "javascript/frame_unmark_elements.js"
-    ).decode("utf-8")
+    js_frame_unmark_elements = _get_js_resource("frame_unmark_elements.js")
 
     # we can't run this loop in JS due to Same-Origin Policy
     # (can't access the content of an iframe from a another one)
     for frame in page.frames:
         try:
-            if not frame == page.main_frame:
+            if frame != page.main_frame:
                 # deal with weird frames (pdf viewer in <embed>)
-                if not frame.frame_element().content_frame() == frame:
+                frame_elem = frame.frame_element()
+                if frame_elem.content_frame() != frame:
                     logger.warning(
                         f"Skipping frame '{frame.name}' for unmarking, seems problematic."
                     )
                     continue
                 # deal with sandboxed frames with blocked script execution
-                sandbox_attr = frame.frame_element().get_attribute("sandbox")
+                sandbox_attr = frame_elem.get_attribute("sandbox")
                 if sandbox_attr is not None and "allow-scripts" not in sandbox_attr.split():
                     continue
                 # deal with frames without a BID
-                bid = frame.frame_element().get_attribute(BID_ATTR)
+                bid = frame_elem.get_attribute(BID_ATTR)
                 if bid is None:
                     continue
 
@@ -130,13 +139,11 @@ def extract_screenshot(page: playwright.sync_api.Page):
     viewport = page.viewport_size
 
     if viewport is None:
-        dimensions = page.evaluate(
-            """() => ({
+        dimensions = page.evaluate("""() => ({
             width: window.innerWidth,
             height: window.innerHeight,
             devicePixelRatio: window.devicePixelRatio
-        })"""
-        )
+        })""")
     else:
         dimensions = {
             "width": viewport["width"],
@@ -194,23 +201,24 @@ __BID_EXPR = r"([a-zA-Z0-9]+)"
 __DATA_REGEXP = re.compile(r"^browsergym_id_" + __BID_EXPR + r"\s?" + r"(.*)")
 
 
+_DATA_PREFIX = "browsergym_id_"
+
+
 def extract_data_items_from_aria(string: str, log_level: int = logging.NOTSET):
     """
     Utility function to extract temporary data stored in the ARIA attributes of a node
     """
-
     match = __DATA_REGEXP.fullmatch(string)
     if not match:
-        logger.log(
-            level=log_level,
-            msg=f"Failed to extract BrowserGym data from ARIA string: {repr(string)}",
-        )
+        if logger.isEnabledFor(log_level):
+            logger.log(
+                level=log_level,
+                msg=f"Failed to extract BrowserGym data from ARIA string: {repr(string)}",
+            )
         return [], string
 
     groups = match.groups()
-    data_items = groups[:-1]
-    original_aria = groups[-1]
-    return data_items, original_aria
+    return groups[:-1], groups[-1]
 
 
 def extract_dom_snapshot(
@@ -257,99 +265,115 @@ def extract_dom_snapshot(
 
 
 def pop_bids_from_attribute(dom_snapshot, attr: str):
+    strings = dom_snapshot["strings"]
     try:
-        target_attr_name_id = dom_snapshot["strings"].index(attr)
+        target_attr_name_id = strings.index(attr)
     except ValueError:
-        target_attr_name_id = -1
+        return
     # run the cleanup only if the target attribute string is present
-    if target_attr_name_id > -1:
-        processed_string_ids = set()
-        for document in dom_snapshot["documents"]:
-            for node_attributes in document["nodes"]["attributes"]:
-                i = 0
-                # find the target attribute, if any
-                for i in range(0, len(node_attributes), 2):
-                    attr_name_id = node_attributes[i]
-                    attr_value_id = node_attributes[i + 1]
-                    if attr_name_id == target_attr_name_id:
-                        attr_value = dom_snapshot["strings"][attr_value_id]
-                        # remove any data stored in the target attribute
-                        if attr_value_id not in processed_string_ids:
-                            _, new_attr_value = extract_data_items_from_aria(attr_value)
-                            dom_snapshot["strings"][
-                                attr_value_id
-                            ] = new_attr_value  # update the string in the metadata
-                            processed_string_ids.add(
-                                attr_value_id
-                            )  # mark string as processed (in case several nodes share the same target attribute string value)
-                            attr_value = new_attr_value
-                        # remove target attribute (name and value) if empty
-                        if attr_value == "":
-                            del node_attributes[i : i + 2]
-                        # once target attribute is found, exit the search
-                        break
+    if target_attr_name_id < 0:
+        return
+
+    processed_string_ids: set[int] = set()
+    empty_string_ids: set[int] = set()
+    prefix = _DATA_PREFIX
+    regexp_fullmatch = __DATA_REGEXP.fullmatch
+    processed_add = processed_string_ids.add
+    empty_add = empty_string_ids.add
+
+    for document in dom_snapshot["documents"]:
+        for node_attributes in document["nodes"]["attributes"]:
+            if not node_attributes:
+                continue
+            keys = node_attributes[::2]
+            if target_attr_name_id not in keys:
+                continue
+            i = keys.index(target_attr_name_id) << 1
+            attr_value_id = node_attributes[i + 1]
+            if attr_value_id in empty_string_ids:
+                if i + 2 == len(node_attributes):
+                    del node_attributes[i:]
+                else:
+                    del node_attributes[i : i + 2]
+            elif attr_value_id not in processed_string_ids:
+                attr_value = strings[attr_value_id]
+                if attr_value == "":
+                    empty_add(attr_value_id)
+                    if i + 2 == len(node_attributes):
+                        del node_attributes[i:]
+                    else:
+                        del node_attributes[i : i + 2]
+                elif attr_value.startswith(prefix):
+                    match = regexp_fullmatch(attr_value)
+                    if match:
+                        new_attr_value = match.group(2)
+                        strings[attr_value_id] = new_attr_value
+                        processed_add(attr_value_id)
+                        if new_attr_value == "":
+                            empty_add(attr_value_id)
+                            if i + 2 == len(node_attributes):
+                                del node_attributes[i:]
+                            else:
+                                del node_attributes[i : i + 2]
+                    else:
+                        processed_add(attr_value_id)
+                else:
+                    processed_add(attr_value_id)
 
 
 def extract_dom_extra_properties(dom_snapshot, scale_factor):
-    def to_string(idx):
-        if idx == -1:
-            return None
-        else:
-            return dom_snapshot["strings"][idx]
+    strings = dom_snapshot["strings"]
 
     # pre-locate important string ids
     try:
-        bid_string_id = dom_snapshot["strings"].index(BID_ATTR)
+        bid_string_id = strings.index(BID_ATTR)
     except ValueError:
-        bid_string_id = -1
+        return {}
+    if bid_string_id < 0:
+        return {}
+
     try:
-        vis_string_id = dom_snapshot["strings"].index(VIS_ATTR)
+        vis_string_id = strings.index(VIS_ATTR)
     except ValueError:
         vis_string_id = -1
     try:
-        som_string_id = dom_snapshot["strings"].index(SOM_ATTR)
+        som_string_id = strings.index(SOM_ATTR)
     except ValueError:
         som_string_id = -1
 
-    # build the iframe tree (DFS from the first frame)
-    doc_properties = {
-        0: {
-            "parent": None,
-        }
-    }
+    documents = dom_snapshot["documents"]
+
+    # build the iframe tree (DFS from the first frame), preserving discovery order
+    # doc_info[doc] = (parent_doc, parent_node, abs_x, abs_y)
+    doc_info: dict[int, tuple[int | None, int, float, float]] = {0: (None, -1, 0.0, 0.0)}
+    parent_layout_maps: dict[int, dict[int, int]] = {}
 
     docs_to_process = [0]
     while docs_to_process:
-        doc = docs_to_process.pop(-1)  # DFS
+        doc = docs_to_process.pop()  # DFS
+        document = documents[doc]
 
-        children = dom_snapshot["documents"][doc]["nodes"]["contentDocumentIndex"]
+        children = document["nodes"]["contentDocumentIndex"]
         for node, child_doc in zip(children["index"], children["value"]):
-            doc_properties[child_doc] = {
-                "parent": {
-                    "doc": doc,  # parent frame index
-                    "node": node,  # node index within the parent frame
-                }
-            }
+            doc_info[child_doc] = (doc, node, 0.0, 0.0)
             docs_to_process.append(child_doc)
 
-        # recover the absolute x and y position of the frame node in the parent (if any)
-        parent = doc_properties[doc]["parent"]
-        if parent:
-            parent_doc = parent["doc"]
-            parent_node = parent["node"]
-            try:
-                node_layout_idx = dom_snapshot["documents"][parent_doc]["layout"][
-                    "nodeIndex"
-                ].index(parent_node)
-            except ValueError:
-                node_layout_idx = -1
+        parent_doc, parent_node, _, _ = doc_info[doc]
+        if parent_doc is not None:
+            parent_layout = documents[parent_doc]["layout"]
+            layout_map = parent_layout_maps.get(parent_doc)
+            if layout_map is None:
+                layout_map = dict(
+                    zip(parent_layout["nodeIndex"], range(len(parent_layout["nodeIndex"])))
+                )
+                parent_layout_maps[parent_doc] = layout_map
+            node_layout_idx = layout_map.get(parent_node, -1)
             if node_layout_idx >= 0:
-                node_bounds = dom_snapshot["documents"][parent_doc]["layout"]["bounds"][
-                    node_layout_idx
-                ]  # can be empty?
-                # absolute position of parent + relative position of frame node within parent
-                parent_node_abs_x = doc_properties[parent_doc]["abs_pos"]["x"] + node_bounds[0]
-                parent_node_abs_y = doc_properties[parent_doc]["abs_pos"]["y"] + node_bounds[1]
+                node_bounds = parent_layout["bounds"][node_layout_idx]
+                p_abs_x = doc_info[parent_doc][2]
+                p_abs_y = doc_info[parent_doc][3]
+                parent_node_abs_x = p_abs_x + node_bounds[0]
+                parent_node_abs_y = p_abs_y + node_bounds[1]
             else:
                 parent_node_abs_x = 0
                 parent_node_abs_y = 0
@@ -357,105 +381,107 @@ def extract_dom_extra_properties(dom_snapshot, scale_factor):
             parent_node_abs_x = 0
             parent_node_abs_y = 0
 
-        # get the frame's absolute position, by adding any scrolling offset if any
-        doc_properties[doc]["abs_pos"] = {
-            "x": parent_node_abs_x - dom_snapshot["documents"][doc]["scrollOffsetX"],
-            "y": parent_node_abs_y - dom_snapshot["documents"][doc]["scrollOffsetY"],
-        }
+        abs_x = parent_node_abs_x - document["scrollOffsetX"]
+        abs_y = parent_node_abs_y - document["scrollOffsetY"]
+        doc_info[doc] = (parent_doc, parent_node, abs_x, abs_y)
 
-        document = dom_snapshot["documents"][doc]
-        doc_properties[doc]["nodes"] = [
-            {
-                "bid": None,  # default value, to be filled (str)
-                "visibility": None,  # default value, to be filled (float)
-                "bbox": None,  # default value, to be filled (list)
-                "clickable": False,  # default value, to be filled (bool)
-                "set_of_marks": None,  # default value, to be filled (bool)
-            }
-            for _ in enumerate(document["nodes"]["parentIndex"])
-        ]  # all nodes in document
+    extra_properties: dict[str, dict] = {}
+    vis_cache: dict[int, float] = {}
+    som_cache: dict[int, bool] = {}
+    has_vis = vis_string_id >= 0
+    has_som = som_string_id >= 0
 
-        # extract clickable property
-        for node_idx in document["nodes"]["isClickable"]["index"]:
-            doc_properties[doc]["nodes"][node_idx]["clickable"] = True
+    # Output dicts and bbox lists are strictly acyclic; deferring cyclic GC avoids
+    # repeated full-heap scans over the live DOM snapshot during bulk extraction.
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        for doc in doc_info:
+            abs_x = doc_info[doc][2]
+            abs_y = doc_info[doc][3]
+            document = documents[doc]
+            nodes_dict = document["nodes"]
+            clickable_indices = nodes_dict["isClickable"]["index"]
+            clickable_set = set(clickable_indices) if clickable_indices else None
 
-        # extract bid and visibility properties (attribute-based)
-        for node_idx, node_attrs in enumerate(document["nodes"]["attributes"]):
-            i = 0
-            # loop over all attributes
-            for i in range(0, len(node_attrs), 2):
-                name_string_id = node_attrs[i]
-                value_string_id = node_attrs[i + 1]
-                if name_string_id == bid_string_id:
-                    doc_properties[doc]["nodes"][node_idx]["bid"] = to_string(value_string_id)
-                if name_string_id == vis_string_id:
-                    doc_properties[doc]["nodes"][node_idx]["visibility"] = float(
-                        to_string(value_string_id)
-                    )
-                if name_string_id == som_string_id:
-                    doc_properties[doc]["nodes"][node_idx]["set_of_marks"] = (
-                        to_string(value_string_id) == "1"
-                    )
+            layout = document["layout"]
+            layout_node_idx = layout["nodeIndex"]
+            layout_bounds = layout["bounds"]
+            layout_client_rects = layout["clientRects"]
+            layout_map = (
+                dict(zip(layout_node_idx, range(len(layout_node_idx)))) if layout_node_idx else None
+            )
 
-        # extract bbox property (in absolute coordinates)
-        for node_idx, bounds, client_rect in zip(
-            document["layout"]["nodeIndex"],
-            document["layout"]["bounds"],
-            document["layout"]["clientRects"],
-        ):
-            # empty clientRect means element is not actually rendered
-            if not client_rect:
-                doc_properties[doc]["nodes"][node_idx]["bbox"] = None
-            else:
-                # bounds gives the relative position within the document
-                doc_properties[doc]["nodes"][node_idx]["bbox"] = bounds.copy()
-                # adjust for absolute document position
-                doc_properties[doc]["nodes"][node_idx]["bbox"][0] += doc_properties[doc]["abs_pos"][
-                    "x"
-                ]
-                doc_properties[doc]["nodes"][node_idx]["bbox"][1] += doc_properties[doc]["abs_pos"][
-                    "y"
-                ]
+            for node_idx, node_attrs in enumerate(nodes_dict["attributes"]):
+                if not node_attrs:
+                    continue
 
-        # Note: other interesting fields
-        # document["nodes"]["parentIndex"]  # parent node
-        # document["nodes"]["nodeType"]
-        # document["nodes"]["nodeName"]
-        # document["nodes"]["nodeValue"]
-        # document["nodes"]["textValue"]
-        # document["nodes"]["inputValue"]
-        # document["nodes"]["inputChecked"]
-        # document["nodes"]["optionSelected"]
-        # document["nodes"]["pseudoType"]
-        # document["nodes"]["pseudoIdentifier"]
-        # document["nodes"]["isClickable"]
-        # document["textBoxes"]
-        # document["layout"]["nodeIndex"]
-        # document["layout"]["bounds"]
-        # document["layout"]["offsetRects"]
-        # document["layout"]["scrollRects"]
-        # document["layout"]["clientRects"]
-        # document["layout"]["paintOrders"]
+                keys = node_attrs[::2]
+                try:
+                    bid_val_id = node_attrs[(keys.index(bid_string_id) << 1) + 1]
+                except ValueError:
+                    continue
 
-    # collect the extra properties of all nodes with a browsergym_id attribute
-    extra_properties = {}
-    for doc in doc_properties.keys():
-        for node in doc_properties[doc]["nodes"]:
-            bid = node["bid"]
-            if bid:
+                if bid_val_id == -1:
+                    continue
+                bid = strings[bid_val_id]
+                if not bid:
+                    continue
+
+                vis = None
+                if has_vis and vis_string_id in keys:
+                    vis_val_id = node_attrs[(keys.index(vis_string_id) << 1) + 1]
+                    if vis_val_id == -1:
+                        float(None)
+                    else:
+                        vis = vis_cache.get(vis_val_id)
+                        if vis is None:
+                            vis = float(strings[vis_val_id])
+                            vis_cache[vis_val_id] = vis
+
+                som = None
+                if has_som and som_string_id in keys:
+                    som_val_id = node_attrs[(keys.index(som_string_id) << 1) + 1]
+                    if som_val_id == -1:
+                        som = False
+                    else:
+                        som = som_cache.get(som_val_id)
+                        if som is None:
+                            som = strings[som_val_id] == "1"
+                            som_cache[som_val_id] = som
+
+                scaled_bbox = None
+                if layout_map is not None:
+                    lidx = layout_map.get(node_idx)
+                    if lidx is not None and layout_client_rects[lidx]:
+                        b = layout_bounds[lidx]
+                        try:
+                            b0, b1, b2, b3 = b
+                            scaled_bbox = [
+                                (b0 + abs_x) * scale_factor,
+                                (b1 + abs_y) * scale_factor,
+                                b2 * scale_factor,
+                                b3 * scale_factor,
+                            ]
+                        except ValueError:
+                            tmp = b.copy()
+                            tmp[0] += abs_x
+                            tmp[1] += abs_y
+                            scaled_bbox = [coord * scale_factor for coord in tmp]
+
                 if bid in extra_properties:
                     logger.warning(f"duplicate {BID_ATTR}={repr(bid)} attribute detected")
 
-                scaled_bbox = None
-                if node["bbox"]:
-                    scaled_bbox = [coord * scale_factor for coord in node["bbox"]]
-
                 extra_properties[bid] = {
-                    "visibility": node["visibility"],
-                    "bbox": scaled_bbox,  # Use scaled coordinates
-                    "clickable": node["clickable"],
-                    "set_of_marks": node["set_of_marks"],
+                    "visibility": vis,
+                    "bbox": scaled_bbox,
+                    "clickable": clickable_set is not None and node_idx in clickable_set,
+                    "set_of_marks": som,
                 }
+    finally:
+        if gc_was_enabled:
+            gc.enable()
 
     return extra_properties
 
@@ -503,33 +529,45 @@ def extract_all_frame_axtrees(page: playwright.sync_api.Page):
     cdp.detach()
 
     # extract browsergym data from ARIA attributes
+    regexp_fullmatch = __DATA_REGEXP.fullmatch
     for ax_tree in frame_axtrees.values():
         for node in ax_tree["nodes"]:
-            data_items = []
+            bid = None
             # look for data in the node's "roledescription" property
-            if "properties" in node:
-                for i, prop in enumerate(node["properties"]):
+            props = node.get("properties")
+            if props:
+                for i, prop in enumerate(props):
                     if prop["name"] == "roledescription":
-                        data_items, new_value = extract_data_items_from_aria(prop["value"]["value"])
-                        prop["value"]["value"] = new_value
-                        # remove the "description" property if empty
-                        if new_value == "":
-                            del node["properties"][i]
+                        prop_dict = prop["value"]
+                        val = prop_dict["value"]
+                        if val == "":
+                            del props[i]
+                        else:
+                            match = regexp_fullmatch(val)
+                            if match:
+                                bid, new_value = match.group(1, 2)
+                                prop_dict["value"] = new_value
+                                if new_value == "":
+                                    del props[i]
                         break
             # look for data in the node's "description" (fallback plan)
-            if "description" in node:
-                data_items_bis, new_value = extract_data_items_from_aria(
-                    node["description"]["value"]
-                )
-                node["description"]["value"] = new_value
-                if new_value == "":
+            desc = node.get("description")
+            if desc is not None:
+                val = desc["value"]
+                if val == "":
                     del node["description"]
-                if not data_items:
-                    data_items = data_items_bis
+                else:
+                    match = regexp_fullmatch(val)
+                    if match:
+                        if bid is None:
+                            bid = match.group(1)
+                        new_value = match.group(2)
+                        desc["value"] = new_value
+                        if new_value == "":
+                            del node["description"]
             # add the extracted "browsergym" data to the AXTree
-            if data_items:
-                (browsergym_id,) = data_items
-                node["browsergym_id"] = browsergym_id
+            if bid is not None:
+                node["browsergym_id"] = bid
     return frame_axtrees
 
 
