@@ -749,8 +749,9 @@ class ExpResult:
         """
         steps = []
         for step_info in self.steps_info:
-            if "tape_segment" in step_info.agent_info["extra_info"]:
-                tape_segment = step_info.agent_info["extra_info"]["tape_segment"]
+            extra_info = step_info.agent_info.get("extra_info") if step_info.agent_info else None
+            if isinstance(extra_info, dict) and "tape_segment" in extra_info:
+                tape_segment = extra_info["tape_segment"]
             else:
                 tape_segment = self._create_tape_segment(step_info)
             steps += tape_segment
@@ -785,32 +786,33 @@ class ExpResult:
             )
 
         # extract thought step
-        think = step_info.agent_info.get("think", "")
+        think = step_info.agent_info.get("think", "") if step_info.agent_info else ""
         if think:
             tape_segment.append(
                 dict(kind="browsergym_thought", metadata={"step": step_info.step}, text=think)
             )
 
         # extract action steps
-        function_calls = highlevel_action_parser.parse_string(step_info.action, parse_all=True)
-        for name, arguments in function_calls:
-            tape_segment.append(
-                dict(
-                    kind="browsergym_action",
-                    metadata=dict(
-                        step=step_info.step,
-                        reward=step_info.reward,
-                        raw_reward=step_info.raw_reward,
-                        terminated=step_info.terminated,
-                        truncated=step_info.truncated,
-                        agent_info=step_info.agent_info,
-                        stats=step_info.stats,
-                        task_info=step_info.task_info,
-                    ),
-                    name=name,
-                    arguments=arguments,
+        if step_info.action:
+            function_calls = highlevel_action_parser.parse_string(step_info.action, parse_all=True)
+            for name, arguments in function_calls:
+                tape_segment.append(
+                    dict(
+                        kind="browsergym_action",
+                        metadata=dict(
+                            step=step_info.step,
+                            reward=step_info.reward,
+                            raw_reward=step_info.raw_reward,
+                            terminated=step_info.terminated,
+                            truncated=step_info.truncated,
+                            agent_info=step_info.agent_info,
+                            stats=step_info.stats,
+                            task_info=step_info.task_info,
+                        ),
+                        name=name,
+                        arguments=arguments,
+                    )
                 )
-            )
         return tape_segment
 
     def save_tape(self, filename: str = "tape.json"):
