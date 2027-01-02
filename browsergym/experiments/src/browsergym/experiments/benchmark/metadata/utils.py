@@ -4,7 +4,6 @@ import io
 import json
 import os
 import pkgutil
-from collections import defaultdict
 from copy import deepcopy
 from typing import Any, Optional
 
@@ -203,6 +202,52 @@ def extract_sparse_task_dependency_graph_from_subset(
     return subgraph_parents
 
 
+def _contract_task_parents_for_subset(
+    task_parents: dict[str, list[str]],
+    active_tasks: list[str],
+    active_set: set[str],
+) -> dict[str, list[str]]:
+    """Contract task_parents onto active_set in O(V + E) using iterative post-order DFS."""
+    non_active_nearest: dict[str, set[str]] = {}
+    visited: set[str] = set()
+
+    def _collect_from(start_node: str) -> set[str]:
+        if start_node in active_set:
+            return {start_node}
+        if start_node in non_active_nearest:
+            return non_active_nearest[start_node]
+        stack: list[tuple[str, bool]] = [(start_node, False)]
+        while stack:
+            node, expanded = stack.pop()
+            if expanded:
+                anc: set[str] = set()
+                for parent in task_parents[node]:
+                    if parent in active_set:
+                        anc.add(parent)
+                    else:
+                        anc.update(non_active_nearest[parent])
+                non_active_nearest[node] = anc
+            elif node not in visited:
+                visited.add(node)
+                stack.append((node, True))
+                for parent in task_parents[node]:
+                    if parent not in active_set and parent not in visited:
+                        stack.append((parent, False))
+        return non_active_nearest[start_node]
+
+    contracted: dict[str, list[str]] = {}
+    for node in active_tasks:
+        parents_out: list[str] = []
+        seen: set[str] = set()
+        for parent in task_parents[node]:
+            for anc in _collect_from(parent):
+                if anc not in seen:
+                    seen.add(anc)
+                    parents_out.append(anc)
+        contracted[node] = parents_out
+    return contracted
+
+
 def build_env_args_dependency_graphs(
     env_args_list: list[EnvArgs],
     task_dependencies: dict[str, list[str]],
@@ -213,49 +258,127 @@ def build_env_args_dependency_graphs(
     Ideally, a job scheduler should connect these graphs by injecting a reset task in-between each, which depends on all previous tasks being completed.
     """
     # build mapping from tasks to run subsets (task_name -> list of env_args_list indices)
-    task_runs = defaultdict(list)
+    task_runs: dict[str, list[int]] = {}
     for i, env_args in enumerate(env_args_list):
-        task_runs[env_args.task_name].append(i)
-    task_runs = dict(task_runs)
+        runs = task_runs.get(env_args.task_name)
+        if runs is None:
+            task_runs[env_args.task_name] = [i]
+        else:
+            runs.append(i)
 
     # consistency check
-    assert all([task in task_dependencies for task in task_runs.keys()])
+    assert all(task in task_dependencies for task in task_runs)
 
-    # divide same-task runs into distinct splits if needed
-    task_runs_splits = []
+    if not task_runs:
+        return []
+
+    # fast path when the task dependency graph has no edges
+    has_deps = any(task_dependencies.values())
+    if not has_deps:
+        if supports_parallel_seeds:
+            return [{run: [] for runs in task_runs.values() for run in runs}]
+        task_items = list(task_runs.items())
+        max_runs = max(len(runs) for _, runs in task_items)
+        return [
+            {runs[split_idx]: [] for _, runs in task_items if split_idx < len(runs)}
+            for split_idx in range(max_runs)
+        ]
+
+    # divide same-task runs into distinct splits without O(S^2 * T) list.pop(0) / dict rebuilding
     if supports_parallel_seeds:
-        # if parallel task runs over seeds is supported, do not split
-        task_runs_splits.append(task_runs)
-    else:
-        # else, split runs so that each task has only one run (seed) in each split
-        while task_runs:
-            # extract first task run only (one seed per task)
-            split = {task_name: [runs.pop(0)] for task_name, runs in task_runs.items()}
-            task_runs_splits.append(split)
-            # update task list to only those with remaining runs (seeds)
-            task_runs = {task_name: runs for task_name, runs in task_runs.items() if runs}
+        task_items = list(task_runs.items())
+        task_names_ordered = list(task_runs.keys())
+        active_set = set(task_names_ordered)
+        if len(active_set) == len(task_dependencies):
+            split_task_parents = task_dependencies
+        else:
+            split_task_parents = _contract_task_parents_for_subset(
+                task_dependencies, task_names_ordered, active_set
+            )
+        split_run_parents: dict[int, list[int]] = {}
+        for task_name, runs in task_items:
+            parent_tasks = split_task_parents[task_name]
+            if not parent_tasks:
+                for run in runs:
+                    split_run_parents[run] = []
+            elif len(parent_tasks) == 1:
+                p_runs = task_runs[parent_tasks[0]]
+                for run in runs:
+                    split_run_parents[run] = p_runs.copy()
+            else:
+                parent_tasks_runs: list[int] = []
+                for parent in parent_tasks:
+                    parent_tasks_runs.extend(task_runs[parent])
+                for run in runs:
+                    split_run_parents[run] = parent_tasks_runs.copy()
+        return [split_run_parents]
 
-    # recover the parent and child mappings of the task dependency graph
-    task_parents = task_dependencies
-    task_children = extract_graph_children(task_parents)
+    task_items = list(task_runs.items())
+    run_counts = [len(runs) for _, runs in task_items]
+    min_runs = min(run_counts)
+    max_runs = max(run_counts)
+    all_task_count = len(task_dependencies)
 
-    # for each split, build the task dependency subgraph (task_name nodes), then build the run dependency graph (env_args index nodes)
+    if min_runs == max_runs:
+        # Uniform seed count: every split has the exact same task set, so contract ONCE
+        # and avoid allocating per-split single-element lists and repeated sets.
+        task_names_ordered = list(task_runs.keys())
+        active_set = set(task_names_ordered)
+        if len(active_set) == all_task_count:
+            split_task_parents = task_dependencies
+        else:
+            split_task_parents = _contract_task_parents_for_subset(
+                task_dependencies, task_names_ordered, active_set
+            )
+        run_parents_split = []
+        for split_idx in range(max_runs):
+            task_to_run = {task_name: runs[split_idx] for task_name, runs in task_items}
+            split_run_parents = {}
+            for task_name, run in task_to_run.items():
+                parent_tasks = split_task_parents[task_name]
+                if not parent_tasks:
+                    split_run_parents[run] = []
+                elif len(parent_tasks) == 1:
+                    split_run_parents[run] = [task_to_run[parent_tasks[0]]]
+                else:
+                    split_run_parents[run] = [task_to_run[p] for p in parent_tasks]
+            run_parents_split.append(split_run_parents)
+        return run_parents_split
+
+    # Heterogeneous seed counts: O(S * T) index slicing + O(V + E) contraction per distinct task set
     run_parents_split = []
-    for split in task_runs_splits:
-        # build the task dependency graph (task_name nodes)
-        split_task_names = list(split.keys())
-        split_task_parents = extract_sparse_task_dependency_graph_from_subset(
-            task_subset=split_task_names,
-            parents=task_parents,
-            children=task_children,
-        )
-        # then, build the run dependency graph (env_args index nodes)
-        split_run_parents = defaultdict(list)
-        for task_name, runs in split.items():
-            parent_tasks_runs = sum([split[parent] for parent in split_task_parents[task_name]], [])
-            for run in runs:
-                split_run_parents[run].extend(parent_tasks_runs)
-        split_run_parents = dict(split_run_parents)
+    prev_active_set: set[str] | None = None
+    prev_split_task_parents: dict[str, list[str]] | None = None
+
+    for split_idx in range(max_runs):
+        task_to_run = {
+            task_name: runs[split_idx] for task_name, runs in task_items if split_idx < len(runs)
+        }
+        split_task_names = list(task_to_run.keys())
+        active_set = set(split_task_names)
+
+        if prev_active_set is not None and active_set == prev_active_set:
+            split_task_parents = prev_split_task_parents
+        elif len(active_set) == all_task_count:
+            split_task_parents = task_dependencies
+            prev_active_set = active_set
+            prev_split_task_parents = split_task_parents
+        else:
+            split_task_parents = _contract_task_parents_for_subset(
+                task_dependencies, split_task_names, active_set
+            )
+            prev_active_set = active_set
+            prev_split_task_parents = split_task_parents
+
+        split_run_parents = {}
+        for task_name, run in task_to_run.items():
+            parent_tasks = split_task_parents[task_name]
+            if not parent_tasks:
+                split_run_parents[run] = []
+            elif len(parent_tasks) == 1:
+                split_run_parents[run] = [task_to_run[parent_tasks[0]]]
+            else:
+                split_run_parents[run] = [task_to_run[p] for p in parent_tasks]
         run_parents_split.append(split_run_parents)
 
     return run_parents_split
