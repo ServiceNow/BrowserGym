@@ -84,18 +84,19 @@ class Benchmark(DataClassJsonMixin):
     def __post_init__(self):
         # if no metadata is present, generate a dataframe with single "task_name" column
         if self.task_metadata is None:
-            unique_task_names = list(set([env_args.task_name for env_args in self.env_args_list]))
+            unique_task_names = list({env_args.task_name for env_args in self.env_args_list})
             self.task_metadata = pd.DataFrame(
                 [{"task_name": task_name} for task_name in unique_task_names]
             )
         # make sure all tasks in env_args are in the metadata
-        metadata_tasks = list(self.task_metadata["task_name"])
-        assert all([env_args.task_name in metadata_tasks for env_args in self.env_args_list])
+        metadata_tasks = set(self.task_metadata["task_name"])
+        assert all(env_args.task_name in metadata_tasks for env_args in self.env_args_list)
         # check backend values
+        allowed_backends = typing.get_args(BenchmarkBackend)
         for backend in self.backends:
-            if backend not in typing.get_args(BenchmarkBackend):
+            if backend not in allowed_backends:
                 raise ValueError(
-                    f"Unknown Benchmark backend {repr(backend)}. Available backends: {typing.get_args(BenchmarkBackend)}"
+                    f"Unknown Benchmark backend {repr(backend)}. Available backends: {allowed_backends}"
                 )
 
     def prepare_backends(self):
@@ -185,7 +186,7 @@ class Benchmark(DataClassJsonMixin):
 
     def subset_from_regexp(self, column, regexp):
         # extract the filtered task_name subset
-        task_name_subset = task_list_from_metadata(self.task_metadata, {column: regexp})
+        task_name_subset = set(task_list_from_metadata(self.task_metadata, {column: regexp}))
 
         # return the sub benchmark
         return Benchmark(
@@ -209,6 +210,7 @@ class Benchmark(DataClassJsonMixin):
         rng.shuffle(task_names)
         num_tasks = int(len(task_names) * ratio)
         task_name_subset = task_names[:num_tasks]
+        task_name_subset_set = set(task_name_subset)
 
         return Benchmark(
             name=f"{self.name}[ratio={ratio}, seed={seed}]",
@@ -219,7 +221,7 @@ class Benchmark(DataClassJsonMixin):
             env_args_list=[
                 env_args
                 for env_args in self.env_args_list
-                if env_args.task_name in task_name_subset
+                if env_args.task_name in task_name_subset_set
             ],
             task_metadata=self.task_metadata,
         )
